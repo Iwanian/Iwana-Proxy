@@ -856,7 +856,7 @@ namespace {
         g_speedTesting = true;
         g_speedHasResult = false;
         std::thread([hWnd, proxy]() {
-            SpeedTester::Result r = SpeedTester::Run(proxy, 8);
+            SpeedTester::Result r = SpeedTester::Run(proxy, 4);
             { std::lock_guard<std::mutex> lock(g_fetchMutex); g_speedResult = r; }
             PostMessageW(hWnd, WM_APP_SPEEDTEST_DONE, 0, 0);
         }).detach();
@@ -1263,14 +1263,17 @@ namespace {
                 { std::lock_guard<std::mutex> lock(g_fetchMutex); r = g_speedResult; }
 
                 if (r.avgMs < 0) {
-                    Rect offCard(20, cy, w-40, 60);
+                    Rect offCard(20, cy, w-40, 78);
                     SolidBrush cardBg(FromColorref(g_palette->surfaceVariant));
                     GraphicsPath* ocp = RoundedRectPath(offCard, Theme::CornerRadiusCard); gBuf.FillPath(&cardBg, ocp); delete ocp;
                     Font offFont(&fontFamily, 13, FontStyleBold, UnitPoint);
                     SolidBrush offBrush(FromColorref(g_palette->error));
-                    StringFormat offFmt; offFmt.SetAlignment(StringAlignmentCenter); offFmt.SetLineAlignment(StringAlignmentCenter);
-                    gBuf.DrawString(TT(Loc::Key::QualityOffline).c_str(), -1, &offFont, RectF((REAL)offCard.X,(REAL)offCard.Y,(REAL)offCard.Width,(REAL)offCard.Height), &offFmt, &offBrush);
-                    cy += 60 + 20;
+                    StringFormat offFmt; offFmt.SetAlignment(StringAlignmentCenter);
+                    gBuf.DrawString(TT(Loc::Key::QualityOffline).c_str(), -1, &offFont, RectF((REAL)offCard.X+8,(REAL)offCard.Y+8,(REAL)offCard.Width-16,24), &offFmt, &offBrush);
+                    Font detailFont(&fontFamily, 8.5f, FontStyleRegular, UnitPoint);
+                    SolidBrush detailBrush(FromColorrefAlpha(g_palette->onSurfaceVariant, 210));
+                    gBuf.DrawString(r.verificationDetail.c_str(), -1, &detailFont, RectF((REAL)offCard.X+10,(REAL)offCard.Y+35,(REAL)offCard.Width-20,34), &offFmt, &detailBrush);
+                    cy += offCard.Height + 20;
                 } else {
                     Color qColor = r.quality == SpeedTester::Quality::Excellent ? Color(255,0x1B,0xC4,0x7D)
                                  : r.quality == SpeedTester::Quality::Good ? Color(255,0xE0,0xB4,0x00)
@@ -1323,9 +1326,9 @@ namespace {
                         GraphicsPath* gcp = RoundedRectPath(gridCard, Theme::CornerRadiusCard); gBuf.FillPath(&cardBg, gcp); delete gcp;
 
                         wchar_t stabBuf[16]; swprintf(stabBuf, 16, L"%.0f%%", (std::max)(0.0, 100.0 - r.packetLossPct));
-                        wchar_t pingBuf[24]; swprintf(pingBuf, 24, L"ms %d", r.avgMs);
-                        wchar_t upBuf[32]; swprintf(upBuf, 32, L"Mbps %.1f", r.uploadMbps);
-                        wchar_t dlBuf[32]; swprintf(dlBuf, 32, L"Mbps %.1f", r.downloadMbps);
+                        wchar_t pingBuf[24]; swprintf(pingBuf, 24, L"%d ms", r.avgMs);
+                        wchar_t minBuf[24]; swprintf(minBuf, 24, L"%d ms", r.minMs);
+                        wchar_t maxBuf[24]; swprintf(maxBuf, 24, L"%d ms", r.maxMs);
                         wchar_t lossBuf[16]; swprintf(lossBuf, 16, L"%.0f%%", r.packetLossPct);
                         wchar_t jitBuf[24]; swprintf(jitBuf, 24, L"ms %.0f", r.jitterMs);
 
@@ -1335,19 +1338,16 @@ namespace {
                         SolidBrush gValueBrush(FromColorref(g_palette->onSurface));
                         Color accent = FromColorref(g_palette->primary);
 
-                        // Fixed physical layout matching the Android screenshot: right
-                        // column = Stability/Download/PacketLoss, left column =
-                        // AvgPing/Upload/Jitter (columns are X-position based, not
-                        // mirrored per-language).
+                        // Display protocol verification quality and measured latency.
                         struct Cell { std::wstring label; std::wstring value; int iconKind; };
                         Cell rightCol[3] = {
                             { TT(Loc::Key::Stability), stabBuf, 0 },
-                            { TT(Loc::Key::DownloadSpeed), dlBuf, 3 },
-                            { TT(Loc::Key::PacketLoss), lossBuf, 4 },
+                            { TT(Loc::Key::MaxPing), maxBuf, 3 },
+                            { TT(Loc::Key::ProbeFailures), lossBuf, 4 },
                         };
                         Cell leftCol[3] = {
                             { TT(Loc::Key::AvgPing), pingBuf, 1 },
-                            { TT(Loc::Key::UploadSpeed), upBuf, 2 },
+                            { TT(Loc::Key::MinPing), minBuf, 2 },
                             { TT(Loc::Key::Jitter), jitBuf, 5 },
                         };
                         int colW = (gridCard.Width) / 2;
@@ -1378,128 +1378,6 @@ namespace {
                             drawCell(rightCol[row], gridCard.X + colW, colW - 6, sy);
                         }
                         cy += gridCard.Height + 18;
-                    }
-
-                    // ---- Real Telegram download speed card ----
-                    {
-                        double mbps = SpeedTester::EstimateTelegramMBps(r);
-                        Rect tgCard(20, cy, w-40, 168);
-                        SolidBrush tgBg(FromColorrefAlpha(g_palette->primary, IsDarkTheme()?28:18));
-                        GraphicsPath* tp = RoundedRectPath(tgCard, Theme::CornerRadiusCard); gBuf.FillPath(&tgBg, tp);
-                        Pen tgBorder(FromColorrefAlpha(g_palette->primary, 90), 1.2f); gBuf.DrawPath(&tgBorder, tp); delete tp;
-
-                        int iconSz = 22;
-                        Rect cloudR(rtl ? (tgCard.X+tgCard.Width-18-iconSz) : (tgCard.X+18), tgCard.Y+14, iconSz, iconSz);
-                        DrawCloudDownloadIcon(gBuf, cloudR, FromColorref(g_palette->primary));
-
-                        // "Estimated" pill — opposite top corner from the cloud icon.
-                        Font estFont(&fontFamily, 7.5f, FontStyleBold, UnitPoint);
-                        std::wstring estLabel = TT(Loc::Key::EstimatedBadge);
-                        RectF estMeasured; gBuf.MeasureString(estLabel.c_str(), -1, &estFont, PointF(0,0), &estMeasured);
-                        int estPillW = (int)estMeasured.Width + 18;
-                        Rect estPill(rtl ? tgCard.X+16 : tgCard.X+tgCard.Width-16-estPillW, tgCard.Y+14, estPillW, 20);
-                        SolidBrush estBg(FromColorrefAlpha(g_palette->primary, 45));
-                        GraphicsPath* ep = RoundedRectPath(estPill, 10); gBuf.FillPath(&estBg, ep); delete ep;
-                        SolidBrush estText(FromColorref(g_palette->primary));
-                        StringFormat estFmt; estFmt.SetAlignment(StringAlignmentCenter); estFmt.SetLineAlignment(StringAlignmentCenter);
-                        gBuf.DrawString(estLabel.c_str(), -1, &estFont, RectF((REAL)estPill.X,(REAL)estPill.Y,(REAL)estPill.Width,(REAL)estPill.Height), &estFmt, &estText);
-
-                        // Title, its own row below the icon/pill row.
-                        Font titleFont(&fontFamily, 9.5f, FontStyleBold, UnitPoint);
-                        SolidBrush titleBrush(FromColorref(g_palette->onSurface));
-                        StringFormat titleFmt; titleFmt.SetAlignment(StringAlignmentCenter);
-                        gBuf.DrawString(TT(Loc::Key::RealTelegramSpeedTitle).c_str(), -1, &titleFont, RectF((REAL)(tgCard.X+14),(REAL)(tgCard.Y+42),(REAL)(tgCard.Width-28),20), &titleFmt, &titleBrush);
-
-                        // Big "MB/s X.XX" number.
-                        Font unitFont(&fontFamily, 11, FontStyleBold, UnitPoint);
-                        Font numFont(&fontFamily, 20, FontStyleBold, UnitPoint);
-                        SolidBrush numBrush(FromColorref(g_palette->primary));
-                        wchar_t mbpsBuf[32]; swprintf(mbpsBuf, 32, L"%.2f", mbps);
-                        RectF unitM; gBuf.MeasureString(L"MB/s", -1, &unitFont, PointF(0,0), &unitM);
-                        RectF numM; gBuf.MeasureString(mbpsBuf, -1, &numFont, PointF(0,0), &numM);
-                        int totalW = (int)(unitM.Width + numM.Width) + 10;
-                        int startX = tgCard.X + tgCard.Width/2 - totalW/2;
-                        int rowY = tgCard.Y + 68;
-                        if (rtl) {
-                            gBuf.DrawString(L"MB/s", -1, &unitFont, PointF((REAL)(startX+numM.Width+10),(REAL)(rowY+8)), &numBrush);
-                            gBuf.DrawString(mbpsBuf, -1, &numFont, PointF((REAL)startX,(REAL)rowY), &numBrush);
-                        } else {
-                            gBuf.DrawString(L"MB/s", -1, &unitFont, PointF((REAL)startX,(REAL)(rowY+8)), &numBrush);
-                            gBuf.DrawString(mbpsBuf, -1, &numFont, PointF((REAL)(startX+unitM.Width+10),(REAL)rowY), &numBrush);
-                        }
-
-                        Font discFont(&fontFamily, 7.5f, FontStyleRegular, UnitPoint);
-                        SolidBrush discBrush(FromColorrefAlpha(g_palette->onSurfaceVariant, 180));
-                        StringFormat discFmt; discFmt.SetAlignment(StringAlignmentCenter);
-                        gBuf.DrawString(TT(Loc::Key::TelegramSpeedDisclaimer).c_str(), -1, &discFont, RectF((REAL)(tgCard.X+14),(REAL)(tgCard.Y+112),(REAL)(tgCard.Width-28),44), &discFmt, &discBrush);
-                        cy += tgCard.Height + 18;
-                    }
-
-                    // ---- Download Time Estimator (with quick-size chips) ----
-                    {
-                        Font estTitleFont(&fontFamily, 10.5f, FontStyleBold, UnitPoint);
-                        SolidBrush estTitleBrush(FromColorref(g_palette->onSurface));
-                        StringFormat etf; if (rtl) etf.SetAlignment(StringAlignmentFar);
-                        gBuf.DrawString(TT(Loc::Key::FileDownloadEstimator).c_str(), -1, &estTitleFont, RectF(20,(REAL)cy,(REAL)(w-40),20), &etf, &estTitleBrush);
-                        cy += 28;
-
-                        g_fileSizeInputRect = Rect(20, cy, w-40, 40);
-                        SolidBrush fsBg(FromColorref(g_palette->surfaceVariant));
-                        GraphicsPath* fsp = RoundedRectPath(g_fileSizeInputRect, 12); gBuf.FillPath(&fsBg, fsp); delete fsp;
-                        if (g_fileSizeInputFocused) {
-                            Pen focusPen(FromColorref(g_palette->primary), 1.5f);
-                            GraphicsPath* ffp = RoundedRectPath(g_fileSizeInputRect, 12); gBuf.DrawPath(&focusPen, ffp); delete ffp;
-                        }
-                        Font fsFont(&fontFamily, 9.5f, FontStyleRegular, UnitPoint);
-                        StringFormat fsFmt; if (rtl) fsFmt.SetAlignment(StringAlignmentFar); fsFmt.SetLineAlignment(StringAlignmentCenter);
-                        if (g_fileSizeInput.empty()) {
-                            SolidBrush ph(FromColorrefAlpha(g_palette->onSurfaceVariant, 150));
-                            gBuf.DrawString(TT(Loc::Key::FileSizeMbHint).c_str(), -1, &fsFont, RectF((REAL)(g_fileSizeInputRect.X+12),(REAL)g_fileSizeInputRect.Y,(REAL)(g_fileSizeInputRect.Width-24),(REAL)g_fileSizeInputRect.Height), &fsFmt, &ph);
-                        } else {
-                            SolidBrush tx(FromColorref(g_palette->onSurface));
-                            std::wstring shown = g_fileSizeInput + (g_fileSizeInputFocused ? L"\u2502" : L"");
-                            gBuf.DrawString(shown.c_str(), -1, &fsFont, RectF((REAL)(g_fileSizeInputRect.X+12),(REAL)g_fileSizeInputRect.Y,(REAL)(g_fileSizeInputRect.Width-24),(REAL)g_fileSizeInputRect.Height), &fsFmt, &tx);
-                        }
-                        cy += 40 + 10;
-
-                        // Quick-select size chips.
-                        {
-                            int chipGap = 8;
-                            int chipW = (w-40 - chipGap*4) / 5;
-                            int cx0 = 20;
-                            Font chipFont(&fontFamily, 8.5f, FontStyleBold, UnitPoint);
-                            for (int i = 0; i < 5; ++i) {
-                                int slot = rtl ? (4 - i) : i;
-                                Rect chip(cx0 + slot*(chipW+chipGap), cy, chipW, 30);
-                                g_fileSizeChipRects[i] = chip;
-                                SolidBrush chipBg(FromColorref(g_palette->surfaceVariant));
-                                GraphicsPath* cp = RoundedRectPath(chip, 10); gBuf.FillPath(&chipBg, cp); delete cp;
-                                Pen chipBorder(FromColorrefAlpha(g_palette->onSurfaceVariant, 70), 1.0f);
-                                gBuf.DrawPath(&chipBorder, cp);
-                                wchar_t chipLbl[16]; swprintf(chipLbl, 16, L"M %d", (int)kFileSizeChipValues[i]);
-                                SolidBrush chipText(FromColorref(g_palette->onSurface));
-                                StringFormat cf; cf.SetAlignment(StringAlignmentCenter); cf.SetLineAlignment(StringAlignmentCenter);
-                                gBuf.DrawString(chipLbl, -1, &chipFont, RectF((REAL)chip.X,(REAL)chip.Y,(REAL)chip.Width,(REAL)chip.Height), &cf, &chipText);
-                            }
-                            cy += 30 + 14;
-                        }
-
-                        double fileSizeMB = 0.0;
-                        try { fileSizeMB = g_fileSizeInput.empty() ? 0.0 : std::stod(g_fileSizeInput); } catch (...) { fileSizeMB = 0.0; }
-                        double seconds = SpeedTester::EstimateDownloadSeconds(r, fileSizeMB);
-                        if (seconds > 0) {
-                            wchar_t timeBuf[64];
-                            if (seconds < 60) swprintf(timeBuf, 64, L"%.1f s", seconds);
-                            else swprintf(timeBuf, 64, L"%.1f min", seconds / 60.0);
-                            Font resFont(&fontFamily, 9, FontStyleRegular, UnitPoint);
-                            Font resValFont(&fontFamily, 13, FontStyleBold, UnitPoint);
-                            SolidBrush resLabelBrush(FromColorrefAlpha(g_palette->onSurfaceVariant, 190));
-                            SolidBrush resValBrush(FromColorref(g_palette->primary));
-                            StringFormat rf1; if (rtl) rf1.SetAlignment(StringAlignmentFar);
-                            gBuf.DrawString(TT(Loc::Key::EstimatedTimeResult).c_str(), -1, &resFont, RectF(20,(REAL)cy,(REAL)(w-40),18), &rf1, &resLabelBrush);
-                            gBuf.DrawString(timeBuf, -1, &resValFont, RectF(20,(REAL)(cy+16),(REAL)(w-40),22), &rf1, &resValBrush);
-                            cy += 44;
-                        }
                     }
 
                     // ---- Connection info ----

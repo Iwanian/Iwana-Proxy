@@ -1,7 +1,4 @@
-// SpeedTester.h — Real per-proxy speed test (Stage: UX fix).
-// Mirrors ProxySpeedTester.kt's metric set: average ping, jitter (stddev),
-// min/max, packet loss %, and a quality rating — computed from real TCP
-// connect-timing samples via PingService::PingOnce.
+// SpeedTester.h — Telegram protocol reachability and connection quality.
 #pragma once
 #include <string>
 #include <vector>
@@ -60,56 +57,16 @@ namespace SpeedTester {
     struct Result {
         int avgMs = -1, minMs = -1, maxMs = -1;
         double jitterMs = 0.0;
-        double packetLossPct = 0.0;
+        double packetLossPct = 0.0; // probe failures; retained name for old UI call sites.
         Quality quality = Quality::Offline;
         int samplesOk = 0, samplesTotal = 0;
-        // Estimated (not measured) throughput in Mbps, derived from latency/jitter/loss —
-        // mirrors the Android app's own approach (see telegram_speed_disclaimer: these are
-        // estimates based on network conditions, not guaranteed/measured Telegram speeds).
-        double downloadMbps = 0.0;
-        double uploadMbps = 0.0;
+        bool telegramVerified = false;
+        std::wstring verificationDetail;
         std::wstring resolvedIp;
         int dnsLookupMs = -1;
     };
 
-    // Estimated *real-world Telegram* download speed in MB/s — per product
-    // formula: take the (heuristic) download Mbps figure, convert megabits
-    // to megabytes (÷8), then apply a 0.3 real-world derating factor (a raw
-    // TCP-connect-based Mbps estimate is well above what Telegram's own
-    // protocol/CDN path typically sustains).
-    inline double EstimateTelegramMBps(const Result& r) {
-        if (r.downloadMbps <= 0.0) return 0.0;
-        return (r.downloadMbps / 8.0) * 0.3;
-    }
-
-    // Heuristic bandwidth estimate from RTT/jitter/loss. Not a real throughput
-    // measurement (an MTProto data transfer isn't performed) — same caveat the
-    // Android app surfaces to the user via TelegramSpeedDisclaimer.
-    inline void EstimateThroughput(Result& r) {
-        if (r.avgMs < 0) { r.downloadMbps = 0.0; r.uploadMbps = 0.0; return; }
-        // Smooth decay curve instead of a multiplicative factor that blew
-        // past the ceiling (and got clamped there) for almost any decent
-        // ping — which made the estimate saturate at the same constant
-        // value for every good connection instead of actually varying.
-        double baseline = 40.0; // Mbps ceiling for an ideal (near-zero latency) connection
-        double decay = baseline / (1.0 + (double)r.avgMs / 60.0);
-        double jitterPenalty = 1.0 / (1.0 + r.jitterMs / 50.0);
-        double lossPenalty   = 1.0 - (r.packetLossPct / 100.0) * 0.9;
-        double est = decay * jitterPenalty * lossPenalty;
-        if (est < 0.1) est = 0.1;
-        r.downloadMbps = est;
-        r.uploadMbps = est * 0.6; // upload is typically the smaller half on residential/mobile links
-    }
-
-    // Estimated seconds to download a file of fileSizeMB given a Result's
-    // estimated download speed. Returns -1 if speed is unavailable.
-    inline double EstimateDownloadSeconds(const Result& r, double fileSizeMB) {
-        if (r.downloadMbps <= 0.0 || fileSizeMB <= 0.0) return -1.0;
-        double megabits = fileSizeMB * 8.0;
-        return megabits / r.downloadMbps;
-    }
-
-    inline Result Run(const ParsedProxy& proxy, int sampleCount = 8) {
+    inline Result Run(const ParsedProxy& proxy, int sampleCount = 4) {
         Result r;
         r.samplesTotal = sampleCount;
         std::vector<int> samples;
@@ -143,8 +100,10 @@ namespace SpeedTester {
         }
 
         for (int i = 0; i < sampleCount; ++i) {
-            int ms = PingService::PingOnce(host, port);
-            if (ms >= 0) samples.push_back(ms);
+            ProxyItem item; item.server = proxy.server; item.port = proxy.port; item.secret = proxy.secret;
+            auto probe = TelegramProbe::Check(item.server, item.port, item.secret);
+            r.verificationDetail = probe.detail;
+            if (probe.verified) samples.push_back(probe.elapsedMs);
         }
         r.samplesOk = (int)samples.size();
         r.packetLossPct = sampleCount > 0 ? (100.0 * (sampleCount - r.samplesOk) / sampleCount) : 100.0;
@@ -153,6 +112,7 @@ namespace SpeedTester {
             r.quality = Quality::Offline;
             return r;
         }
+        r.telegramVerified = true;
 
         long long sum = 0;
         r.minMs = samples[0];
@@ -175,7 +135,6 @@ namespace SpeedTester {
         else if (r.avgMs <= 500) r.quality = Quality::Fair;
         else r.quality = Quality::Poor;
 
-        EstimateThroughput(r);
         return r;
     }
 
