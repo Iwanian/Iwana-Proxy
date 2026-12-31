@@ -10,7 +10,7 @@ these commands from the `Windows` directory:
 
 ```bat
 if not exist dist mkdir dist
-rc /nologo /fo:dist\app.res src\app.rc
+rc /nologo /fo dist\app.res src\app.rc
 cl /nologo /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE src\main.cpp dist\app.res /Fe:dist\IwanaProxy.exe /link /SUBSYSTEM:WINDOWS gdiplus.lib shell32.lib wininet.lib ws2_32.lib bcrypt.lib
 ```
 
