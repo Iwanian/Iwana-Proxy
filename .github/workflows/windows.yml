@@ -1,0 +1,40 @@
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build Iwana Proxy
+        shell: cmd
+        working-directory: Windows
+        run: |
+          if not exist dist mkdir dist
+          rc /nologo /fo dist\app.res src\app.rc
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE src\main.cpp dist\app.res /Fe:dist\IwanaProxy.exe /link /SUBSYSTEM:WINDOWS user32.lib ole32.lib gdiplus.lib shell32.lib wininet.lib ws2_32.lib bcrypt.lib
+      - name: Upload Windows app
+        uses: actions/upload-artifact@v4
+        with:
+          name: IwanaProxy-Windows-x64
+          path: Windows/dist/IwanaProxy.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Windows/dist/IwanaProxy.exe
