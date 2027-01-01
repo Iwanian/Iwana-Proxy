@@ -29,6 +29,7 @@ Windows • Linux • macOS • Android
 - ⚡ Categorization of high-speed proxies
 - 🧪 Proxy testing and analysis
 - 📡 Latency / Ping testing
+- ✅ Windows proxy ranking verifies a Telegram MTProto handshake
 - 📊 Smart sorting
 - 🌐 Filter by region
 - 🔄 Automatic updates
@@ -57,6 +58,8 @@ Windows • Linux • macOS • Android
 | 🐧 Linux | [Latest version](https://github.com/Iwanian/Iwana-Proxy/releases/latest) |
 | 🍎 macOS | [Latest version](https://github.com/Iwanian/Iwana-Proxy/releases/latest) |
 | 🤖 Android | [Latest version](https://github.com/Iwanian/Iwana-Proxy/releases/latest) |
+
+Windows builds are also available from the [Windows app workflow runs](https://github.com/Iwanian/Iwana-Proxy/actions/workflows/windows.yml) before a tagged release is published.
 
 ---
 
